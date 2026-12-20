@@ -5,7 +5,8 @@
 // In the Barter menu a row of buttons ("You", then each follower by name) sits at the top of the screen.
 // Click a follower and the "your side" list shows that follower's items instead of yours; sell them as usual.
 // With Nether's Follower Framework, a follower's NFF Extra Storage and outfit satchel get their own buttons
-// ("<name>'s storage", "<name>'s satchel") when they hold items.
+// ("<name>'s storage", "<name>'s satchel") when they hold items. Custom followers with their own storage chest
+// (Auri from Song of the Green) get a "<name>'s storage" button the same way.
 // The item goes from the follower straight to the merchant, the gold goes to you. Click "You" to go back.
 //
 // Works on Skyrim SE 1.5.97 and AE 1.6.x (Steam and GOG): each version finds its own hook sites at startup
@@ -33,7 +34,7 @@
 #include "SKSEMenuFramework.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 3, 0, 0, 0 },
+	.Version = REL::Version{ 4, 0, 0, 0 },
 	.Name = "FollowerBarter"sv,
 	.Author = "tonycubed2"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -748,11 +749,73 @@ namespace
 		return false;
 	}
 
+	// ---------------- custom followers with their own storage chest ----------------
+	//
+	// Auri (Song of the Green, 018Auri.esp): quest 018AuriController (script A18_AuriController) has
+	// FollowerTrade() { AuriStorageContainer.Activate(PlayerREF) }; that property points to the persistent
+	// container reference 0x559FF8 (CONT 018AuriStorageContainer). Auri herself is NPC_ 018Auri (0x000D63).
+	// Read from 018Auri.esp 2.2 (VMAD of the quest) and its .psc scripts.
+
+	struct CustomStore
+	{
+		const char*    plugin;
+		RE::FormID     npc;        // base NPC of the follower
+		RE::FormID     container;  // persistent container reference
+		RE::TESNPC*    npcForm{ nullptr };
+		RE::TESObjectREFR* box{ nullptr };
+	};
+	std::vector<CustomStore> g_custom{
+		{ "018Auri.esp", 0x000D63, 0x559FF8 },
+	};
+	bool g_customChecked{ false };
+
+	void LoadCustom()
+	{
+		g_customChecked = true;
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		for (auto& c : g_custom) {
+			c.npcForm = nullptr;
+			c.box = nullptr;
+			if (!dh || !dh->LookupModByName(c.plugin)) {
+				continue;
+			}
+			auto* npc = dh->LookupForm<RE::TESNPC>(c.npc, c.plugin);
+			auto* ref = dh->LookupForm<RE::TESObjectREFR>(c.container, c.plugin);
+			auto* base = ref ? ref->GetBaseObject() : nullptr;
+			if (npc && ref && !ref->As<RE::Actor>() && base && base->Is(RE::FormType::Container)) {
+				c.npcForm = npc;
+				c.box = ref;
+				logger::info("{}: follower storage found ({:08X})", c.plugin, ref->GetFormID());
+			} else {
+				logger::warn("{}: follower storage not found as expected (other version?): no storage button", c.plugin);
+			}
+		}
+	}
+
+	void AddCustomContainers(RE::Actor* a_actor, const std::string& a_name, std::vector<Source>& a_out)
+	{
+		if (!g_customChecked) {
+			LoadCustom();
+		}
+		auto* base = a_actor->GetActorBase();
+		for (auto& c : g_custom) {
+			if (!c.box || !base) {
+				continue;
+			}
+			if (base == c.npcForm || base->GetRootFaceNPC() == c.npcForm) {
+				if (HasItems(c.box)) {
+					a_out.push_back({ c.box->GetHandle(), a_name + "'s storage" });
+				}
+			}
+		}
+	}
+
 	void AddNFFContainers(RE::Actor* a_actor, const std::string& a_name, std::vector<Source>& a_out)
 	{
 		if (!g_set.nffStorage) {
 			return;
 		}
+		AddCustomContainers(a_actor, a_name, a_out);
 		if (!g_nff.checked) {
 			LoadNFF();
 		}
@@ -989,10 +1052,10 @@ namespace
 			WriteIni(L"iTextSize", std::to_wstring(g_set.textSize));
 		}
 		TextDisabled("Position and size changes show the next time you open the Barter menu.");
-		if (Checkbox("Buttons for Nether's Follower Framework storage and satchels", &g_set.nffStorage)) {
+		if (Checkbox("Buttons for follower storage (NFF storage and satchels, Auri)", &g_set.nffStorage)) {
 			WriteIni(L"bNFFStorage", g_set.nffStorage ? L"1" : L"0");
 		}
-		TextDisabled("Adds \"<name>'s storage\" (NFF Extra Storage) and \"<name>'s satchel\" (NFF outfit satchel) when they hold items.");
+		TextDisabled("Adds \"<name>'s storage\" (NFF Extra Storage, Auri's storage) and \"<name>'s satchel\" (NFF outfit satchel) when they hold items.");
 		if (Checkbox("Write each follower sale to the log", &g_set.logSales)) {
 			WriteIni(L"bLogSales", g_set.logSales ? L"1" : L"0");
 		}
@@ -1014,6 +1077,7 @@ namespace
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kDataLoaded:
 			LoadNFF();
+			LoadCustom();
 			if (auto* ui = RE::UI::GetSingleton()) {
 				ui->AddEventSink<RE::MenuOpenCloseEvent>(MenuSink::Get());
 			}

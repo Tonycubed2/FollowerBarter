@@ -1,4 +1,4 @@
-Version 3
-- Nether's Follower Framework support: a follower's NFF Extra Storage and NFF outfit satchel now get their own buttons in the Barter menu ("Lydia's storage", "Lydia's satchel") when they hold items. Click one to sell straight from it, with the same rules as a follower: game prices, your Speech, the merchant's gold, quest items and stolen items left out, nothing moved into your pack.
-- No NFF, or an empty storage/satchel: no extra button. Can be switched off in the F1 menu or with bNFFStorage=0 in FollowerBarter.ini.
-- Works on Skyrim SE 1.5.97 and AE 1.6.x as in version 2. Not for Skyrim VR.
+Version 4
+- Auri (Song of the Green) support: the items you hand Auri go into her own storage chest, not her inventory, so Follower Barter did not see them. That chest now gets its own "Auri's storage" button in the Barter menu when it holds items. Click it to sell straight from it, same rules as a follower.
+- Uses the same switch as the NFF buttons (F1 menu, or bNFFStorage in FollowerBarter.ini).
+- Works on Skyrim SE 1.5.97 and AE 1.6.x as before. Not for Skyrim VR.
