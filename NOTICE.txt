@@ -1,0 +1,33 @@
+Follower Barter
+Copyright (C) 2026 tonycubed2
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with this program
+(licenses\GPL-3.0.txt). If not, see <https://www.gnu.org/licenses/>.
+
+Follower Barter is built with CommonLibSSE NG, which is licensed GPL-3.0-or-later WITH the
+Modding Exception AND GPL-3.0 Linking Exception (with Corresponding Source) - see
+licenses\CommonLibSSE-NG-EXCEPTIONS.md. Under those exceptions it links with Skyrim, SKSE and
+Windows without them becoming covered by the GPL.
+
+Corresponding Source: this repository (https://github.com/Tonycubed2/FollowerBarter); release zips also hold it in the "source" folder next to
+this file (build with Visual Studio 2022, CMake and vcpkg; CommonLibSSE NG from
+https://github.com/alandtse/CommonLibSSE-NG (branch ng)).
+
+Third-party components (licenses in the "licenses" folder):
+- CommonLibSSE NG - GPL-3.0-or-later with exceptions (originally MIT, (c) 2018 Ryan-rsm-McKenzie)
+- Hacker Disassembler Engine 64 - (c) 2008-2009 Vyacheslav Patkov, BSD-style license
+- spdlog - (c) 2016 Gabi Melman, MIT
+- {fmt} - (c) 2012-present Victor Zverovich and contributors, MIT-style
+- xbyak - (c) 2007 MITSUNARI Shigeo, BSD 3-Clause
+- DirectXMath, DirectXTK - (c) Microsoft Corporation, MIT
+- nlohmann/json - (c) 2013-2025 Niels Lohmann, MIT
+- rapidcsv - (c) 2017 Kristofer Berggren, BSD 3-Clause
+- toml11 - (c) 2017 Toru Niina, MIT

@@ -1,0 +1,8 @@
+Version 1 - first release
+- Sell items straight from your followers' inventories in the Barter menu: a row of buttons ("You" plus each nearby follower) switches the sell list between you and your followers, without leaving the menu.
+- Sold items go from the follower to the merchant; the gold goes to you. Prices, Speech, perks, merchant gold and stolen-item rules are the game's own.
+- Nothing is moved into your pack, so a crash can't leave items lost or in the wrong inventory.
+- Followers' worn and held gear is not listed, so it can't be sold by accident.
+- F1 menu page (SKSE Menu Framework) and FollowerBarter.ini: on/off, button row position, text size, sale log.
+- Checks the game code it hooks at startup and turns itself off with a log message if it doesn't match (other game version or another mod).
+- Skyrim AE 1.6.1170 only.
