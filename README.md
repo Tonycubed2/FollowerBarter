@@ -1,6 +1,6 @@
 # Follower Barter
 
-SKSE plugin for Skyrim AE 1.6.1170: sell items straight from your followers' inventories in the Barter menu.
+SKSE plugin for Skyrim SE 1.5.97 and AE 1.6.x (Steam and GOG): sell items straight from your followers' inventories in the Barter menu.
 
 Nexus Mods: https://www.nexusmods.com/skyrimspecialedition/mods/204029
 
@@ -15,7 +15,8 @@ Nothing is moved into your pack, so a crash can't lose items. Prices, Speech, me
 Settings: F1 menu (SKSE Menu Framework) page "Follower Barter", or `SKSE/Plugins/FollowerBarter.ini`. Log: `Documents\My Games\Skyrim Special Edition\SKSE\FollowerBarter.log`.
 
 ## Limits
-- Skyrim AE 1.6.1170 only (other versions: it turns itself off and logs why).
+- Skyrim SE 1.5.97 and AE 1.6.x (1.6.640 ... 1.6.1170, GOG 1.6.1179). Not for Skyrim VR.
+- Each game version finds the five spots it hooks at startup (from the Address Library IDs of BarterMenu::Accept SE 50003 / AE 50947 and the Barter list update SE 50014 / AE 50958, plus exact instruction patterns). On AE every spot is checked against its AE ID. If a spot is missing or was changed by another mod, it turns itself off and logs which one.
 - Buying always goes to your pack. Only nearby followers get a button; summons are left out. Mouse only.
 
 ## Building

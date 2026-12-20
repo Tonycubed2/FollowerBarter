@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(FollowerBarter VERSION 1.0.0 LANGUAGES CXX)
+project(FollowerBarter VERSION 2.0.0 LANGUAGES CXX)
 
 if("${PROJECT_SOURCE_DIR}" STREQUAL "${PROJECT_BINARY_DIR}")
 	message(FATAL_ERROR "in-source builds are not allowed")

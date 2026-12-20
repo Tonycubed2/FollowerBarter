@@ -6,6 +6,9 @@
 // Click a follower and the "your side" list shows that follower's items instead of yours; sell them as usual.
 // The item goes from the follower straight to the merchant, the gold goes to you. Click "You" to go back.
 //
+// Works on Skyrim SE 1.5.97 and AE 1.6.x (Steam and GOG): each version finds its own hook sites at startup
+// (see "finding the hook sites" below). Not for Skyrim VR.
+//
 // How it works (checked in the 1.6.1170 game code, see README.txt):
 //  - The Barter menu fills its "your side" list from the player's inventory in one place (BarterMenu full
 //    list build, ID 50959). While a follower is chosen, that one call is given the follower's inventory.
@@ -13,7 +16,7 @@
 //    buys, the stolen-item rule (a merchant who is not a fence still refuses stolen items).
 //  - The game puts items not owned by the player on the merchant's tab (filter flag shifted 10 bits); for the
 //    chosen follower's items that shift is undone so they show on the sell side.
-//  - Selling: the game always takes the sold item from the player (ItemSelect handler, ID 50951). While a
+//  - Selling: the game always takes the sold item from the player (ItemSelect handler, AE ID 50951). While a
 //    follower is chosen, that one RemoveItem call is made on the follower instead. Gold, Speech skill gain
 //    and sounds are untouched, so they still go to the player.
 //  - Items the follower is wearing or holding are left off the list. Quest items are already left off by
@@ -28,7 +31,7 @@
 #include "SKSEMenuFramework.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 0, 0 },
+	.Version = REL::Version{ 2, 0, 0, 0 },
 	.Name = "FollowerBarter"sv,
 	.Author = "tonycubed2"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -84,6 +87,7 @@ namespace
 	// ---------------- state (all on the main thread) ----------------
 
 	bool                          g_hooksOk{ false };
+	std::uintptr_t                g_fullBuild{ 0 };    // BarterMenu full list build (found at startup)
 	RE::ActorHandle               g_view;              // empty = "You"
 	std::vector<RE::ActorHandle>  g_followers;         // buttons 1..n
 	std::vector<double>           g_btnW;
@@ -192,8 +196,7 @@ namespace
 		static void thunk(RE::BarterMenu* a_menu)
 		{
 			if (ViewActor()) {
-				static REL::Relocation<void (*)(RE::BarterMenu*)> full{ REL::ID(50959) };
-				full(a_menu);
+				reinterpret_cast<void (*)(RE::BarterMenu*)>(g_fullBuild)(a_menu);
 				auto& pending = a_menu->GetRuntimeData().unk80;
 				*reinterpret_cast<std::uint32_t*>(reinterpret_cast<std::uintptr_t>(&pending) + 0x10) = 0;
 				return;
@@ -240,18 +243,214 @@ namespace
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	bool CheckCall(std::uintptr_t a_at, std::uint64_t a_expectedTargetId, const char* a_what)
+	// ---------------- finding the hook sites (every game version) ----------------
+	//
+	// Each game version finds its own hook sites at startup, starting from two Barter menu functions whose
+	// Address Library IDs are documented for both SE and AE (SE<->AE ID matching database):
+	//   BarterMenu::Accept           SE 50003 / AE 50947  (registers the Flash callbacks, "ItemSelect" among them)
+	//   BarterMenu list update       SE 50014 / AE 50958  (full build or partial update, then sort)
+	// and the StandardItemData vtable from CommonLib (SE 267990 / AE 214924). The rest is found by the exact
+	// instruction patterns that were read in the 1.6.1170 game code. If any pattern is missing or not unique,
+	// the mod stays off and the log says which one. On AE every site found is also checked against its own
+	// AE Address Library ID (50951, 50959, 50960, 50962, 51001).
+
+	std::uintptr_t g_textBegin{ 0 };
+	std::uintptr_t g_textEnd{ 0 };
+	std::uintptr_t g_rdataBegin{ 0 };
+	std::uintptr_t g_rdataEnd{ 0 };
+
+	bool InText(std::uintptr_t a) { return a >= g_textBegin && a < g_textEnd; }
+	std::uint8_t   B(std::uintptr_t a) { return *reinterpret_cast<const std::uint8_t*>(a); }
+	std::int32_t   Rel32(std::uintptr_t a) { return *reinterpret_cast<const std::int32_t*>(a); }
+
+	// end of a function: its "ret" followed by int3 padding
+	std::uintptr_t FnEnd(std::uintptr_t a_fn, std::size_t a_max = 0x2000)
 	{
-		const auto* p = reinterpret_cast<const std::uint8_t*>(a_at);
-		if (p[0] != 0xE8) {
-			logger::error("{}: no call at {:X} (another mod may have patched it): mod stays off", a_what, a_at);
+		for (std::uintptr_t i = a_fn; i + 1 < a_fn + a_max && i + 1 < g_textEnd; ++i) {
+			if (B(i) == 0xC3 && B(i + 1) == 0xCC) {
+				return i + 1;
+			}
+		}
+		return 0;
+	}
+
+	struct CallSite
+	{
+		std::uintptr_t at;
+		std::uintptr_t target;
+	};
+
+	std::vector<CallSite> Calls(std::uintptr_t a_begin, std::uintptr_t a_end)
+	{
+		std::vector<CallSite> out;
+		for (std::uintptr_t i = a_begin; i + 5 <= a_end; ++i) {
+			if (B(i) == 0xE8) {
+				const auto t = i + 5 + Rel32(i + 1);
+				if (InText(t)) {
+					out.push_back({ i, t });
+				}
+			}
+		}
+		return out;
+	}
+
+	struct Sites
+	{
+		std::uintptr_t partialCall{ 0 }, partialFn{ 0 }, fullFn{ 0 };
+		std::uintptr_t buildCall{ 0 }, buildFn{ 0 };
+		std::uintptr_t filterCall{ 0 }, filterFn{ 0 };
+		std::uintptr_t itemSelect{ 0 }, sellCall{ 0 };
+		std::uintptr_t itemVtbl{ 0 };
+	};
+
+	bool Fail(const char* a_why)
+	{
+		logger::error("hook site not found: {}. Follower Barter stays off (other game build, or another mod changed this code).", a_why);
+		return false;
+	}
+
+	// list update: cmp dword ptr [rcx+pendingCount], 0 / je +7 / call PARTIAL / jmp +5 / call FULL
+	bool FindUpdate(Sites& s, std::uintptr_t a_update)
+	{
+		for (std::uintptr_t i = a_update; i < a_update + 0x40; ++i) {
+			if (B(i) == 0x83 && B(i + 1) == 0xB9 && B(i + 6) == 0x00 && B(i + 7) == 0x74 && B(i + 8) == 0x07 && B(i + 9) == 0xE8 &&
+				B(i + 14) == 0xEB && B(i + 15) == 0x05 && B(i + 16) == 0xE8) {
+				s.partialCall = i + 9;
+				s.partialFn = i + 14 + Rel32(i + 10);
+				s.fullFn = i + 21 + Rel32(i + 17);
+				return InText(s.partialFn) && InText(s.fullFn);
+			}
+		}
+		return false;
+	}
+
+	// sell-side builder: starts with "test rdx, rdx"; its per-item check is the first call followed by "test al, al"
+	bool BuilderFilter(std::uintptr_t a_fn, CallSite& a_filter)
+	{
+		if (B(a_fn) != 0x48 || B(a_fn + 1) != 0x85 || B(a_fn + 2) != 0xD2) {
 			return false;
 		}
-		const auto target = a_at + 5 + *reinterpret_cast<const std::int32_t*>(p + 1);
-		const auto expected = REL::ID(a_expectedTargetId).address();
-		if (target != expected) {
-			logger::error("{}: call at {:X} goes to {:X}, expected {:X} (patched by another mod?): mod stays off", a_what, a_at, target,
-				expected);
+		const auto end = FnEnd(a_fn);
+		if (!end) {
+			return false;
+		}
+		for (auto& c : Calls(a_fn, end)) {
+			if (B(c.at + 5) == 0x84 && B(c.at + 6) == 0xC0) {
+				a_filter = c;
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// full build: calls the builder twice (your side first, then the merchant's)
+	bool FindBuild(Sites& s)
+	{
+		const auto end = FnEnd(s.fullFn);
+		if (!end) {
+			return false;
+		}
+		const auto calls = Calls(s.fullFn, end);
+		std::uintptr_t found = 0;
+		CallSite filter{};
+		for (auto& c : calls) {
+			const auto n = std::ranges::count_if(calls, [&](auto& o) { return o.target == c.target; });
+			CallSite f{};
+			if (n >= 2 && BuilderFilter(c.target, f)) {
+				if (found && found != c.target) {
+					return false;  // not unique
+				}
+				if (!found) {
+					found = c.target;
+					s.buildCall = c.at;  // first call = your side
+					filter = f;
+				}
+			}
+		}
+		if (!found) {
+			return false;
+		}
+		s.buildFn = found;
+		s.filterCall = filter.at;
+		s.filterFn = filter.target;
+		return true;
+	}
+
+	// Accept: lea rdx, "ItemSelect" ... lea r8, callback
+	bool FindItemSelect(Sites& s, std::uintptr_t a_accept)
+	{
+		const auto end = FnEnd(a_accept, 0x1000);
+		if (!end) {
+			return false;
+		}
+		for (std::uintptr_t i = a_accept; i + 7 <= end; ++i) {
+			if (B(i) == 0x48 && B(i + 1) == 0x8D && B(i + 2) == 0x15) {
+				const auto str = i + 7 + Rel32(i + 3);
+				if (str >= g_rdataBegin && str + 11 <= g_rdataEnd && std::memcmp(reinterpret_cast<const void*>(str), "ItemSelect", 11) == 0) {
+					for (std::uintptr_t j = i + 7; j < i + 0x30; ++j) {
+						if (B(j) == 0x4C && B(j + 1) == 0x8D && B(j + 2) == 0x05) {
+							s.itemSelect = j + 7 + Rel32(j + 3);
+							return InText(s.itemSelect);
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	// ItemSelect sell branch: the only "call qword ptr [reg+0x2B0]" (RemoveItem), with reason kSelling (2) on the stack
+	bool FindSell(Sites& s)
+	{
+		const auto end = FnEnd(s.itemSelect);
+		if (!end) {
+			return false;
+		}
+		std::vector<std::uintptr_t> hits;
+		for (std::uintptr_t i = s.itemSelect + 1; i + 6 <= end; ++i) {
+			const auto modrm = B(i + 1);
+			if (B(i) == 0xFF && (modrm & 0xF8) == 0x90 && modrm != 0x94 && B(i + 2) == 0xB0 && B(i + 3) == 0x02 && B(i + 4) == 0x00 &&
+				B(i + 5) == 0x00 && (B(i - 1) & 0xF0) != 0x40) {
+				hits.push_back(i);
+			}
+		}
+		if (hits.size() != 1) {
+			logger::error("ItemSelect: {} RemoveItem calls found, expected 1", hits.size());
+			return false;
+		}
+		const auto h = hits[0];
+		constexpr std::array<std::uint8_t, 8> kSelling{ 0xC7, 0x44, 0x24, 0x20, 0x02, 0x00, 0x00, 0x00 };  // mov dword [rsp+20h], 2
+		for (std::uintptr_t k = h - 0x40; k < h; ++k) {
+			if (std::memcmp(reinterpret_cast<const void*>(k), kSelling.data(), kSelling.size()) == 0) {
+				s.sellCall = h;
+				return true;
+			}
+		}
+		logger::error("ItemSelect: the RemoveItem call is not the sell call (no kSelling argument)");
+		return false;
+	}
+
+	// StandardItemData::GetFilterFlag must shift the flag by 10 for items you don't own ("shl reg, 0Ah")
+	bool CheckFilterFlag(std::uintptr_t a_fn)
+	{
+		if (!InText(a_fn)) {
+			logger::warn("item filter flag function is already hooked by another mod ({:X}); chaining to it", a_fn);
+			return true;
+		}
+		const auto end = FnEnd(a_fn);
+		for (std::uintptr_t i = a_fn; end && i + 3 <= end; ++i) {
+			if (B(i) == 0xC1 && (B(i + 1) & 0xF8) == 0xE0 && B(i + 2) == 0x0A) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool SameAsId(const char* a_what, std::uintptr_t a_found, std::uint64_t a_aeId)
+	{
+		const auto expected = REL::ID(a_aeId).address();
+		if (a_found != expected) {
+			logger::error("self-check: {} found at {:X}, but AE Address Library ID {} is {:X}", a_what, a_found, a_aeId, expected);
 			return false;
 		}
 		return true;
@@ -259,34 +458,77 @@ namespace
 
 	bool InstallHooks()
 	{
-		if (!REL::Module::IsAE()) {
-			logger::error("this build is for Skyrim AE (1.6.x) only: mod stays off");
-			return false;
-		}
-		const auto build = REL::ID(50959).address() + 0xBC;
-		const auto filter = REL::ID(50962).address() + 0xA6;
-		const auto partial = REL::ID(50958).address() + 0x3B;
-		const auto sell = REL::ID(50951).address() + 0x232;
+		const auto& mod = REL::Module::get();
+		const auto accept = REL::Relocation<std::uintptr_t>{ REL::RelocationID(50003, 50947) }.address();
+		const auto update = REL::Relocation<std::uintptr_t>{ REL::RelocationID(50014, 50958) }.address();
+		const auto itemVtbl = REL::Relocation<std::uintptr_t>{ RE::VTABLE_StandardItemData[0] }.address();
 
-		if (!CheckCall(build, 50962, "list build") || !CheckCall(filter, 51001, "item check") ||
-			!CheckCall(partial, 50960, "partial update")) {
-			return false;
+		// code range = the executable section holding the update function; strings = the ".rdata" section
+		{
+			const auto base = mod.base();
+			const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+			const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+			const auto* sec = IMAGE_FIRST_SECTION(nt);
+			for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+				const auto b = base + sec->VirtualAddress;
+				const auto e = b + sec->Misc.VirtualSize;
+				if ((sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) && update >= b && update < e) {
+					g_textBegin = b;
+					g_textEnd = e;
+				}
+				if (std::memcmp(sec->Name, ".rdata", 6) == 0 && !g_rdataBegin) {
+					g_rdataBegin = b;
+					g_rdataEnd = e;
+				}
+			}
 		}
-		constexpr std::array<std::uint8_t, 6> sellBytes{ 0xFF, 0x96, 0xB0, 0x02, 0x00, 0x00 };  // call [rsi+0x2B0] (RemoveItem)
-		if (std::memcmp(reinterpret_cast<const void*>(sell), sellBytes.data(), sellBytes.size()) != 0) {
-			logger::error("sell: RemoveItem call not found at {:X} (patched by another mod?): mod stays off", sell);
-			return false;
+		if (!g_textBegin || !g_rdataBegin || !InText(accept)) {
+			return Fail("game code sections");
 		}
+		logger::info("game {} ({})", mod.version().string(), REL::Module::IsAE() ? "AE" : "SE");
+
+		Sites s;
+		if (!FindUpdate(s, update)) {
+			return Fail("Barter list update (full/partial switch)");
+		}
+		if (!FindBuild(s)) {
+			return Fail("Barter list build (your side)");
+		}
+		if (!FindItemSelect(s, accept)) {
+			return Fail("Barter ItemSelect callback");
+		}
+		if (!FindSell(s)) {
+			return Fail("Barter sell RemoveItem call");
+		}
+		const auto filterFlagFn = *reinterpret_cast<const std::uintptr_t*>(itemVtbl + 4 * sizeof(std::uintptr_t));
+		if (!CheckFilterFlag(filterFlagFn)) {
+			return Fail("item filter flag (merchant-tab shift)");
+		}
+		const auto base = mod.base();
+		logger::info("sites: update +{:X} partial-call +{:X}, full build +{:X} side-call +{:X}, builder +{:X} check-call +{:X}, "
+					 "ItemSelect +{:X} sell-call +{:X}, filter flag +{:X}",
+			update - base, s.partialCall - base, s.fullFn - base, s.buildCall - base, s.buildFn - base, s.filterCall - base,
+			s.itemSelect - base, s.sellCall - base, filterFlagFn - base);
+
+		if (REL::Module::IsAE()) {
+			const bool ok = SameAsId("full build", s.fullFn, 50959) && SameAsId("partial update", s.partialFn, 50960) &&
+			                SameAsId("side builder", s.buildFn, 50962) && SameAsId("item check", s.filterFn, 51001) &&
+			                SameAsId("ItemSelect", s.itemSelect, 50951);
+			if (!ok) {
+				return Fail("AE self-check against Address Library IDs");
+			}
+			logger::info("self-check: every site matches its AE Address Library ID");
+		}
+		g_fullBuild = s.fullFn;
 
 		SKSE::AllocTrampoline(64);
 		auto& t = SKSE::GetTrampoline();
-		BuildSideHook::func = t.write_call<5>(build, BuildSideHook::thunk);
-		FilterHook::func = t.write_call<5>(filter, FilterHook::thunk);
-		PartialUpdateHook::func = t.write_call<5>(partial, PartialUpdateHook::thunk);
-		(void)t.write_call<6>(sell, SellHook::thunk);
-
-		REL::Relocation<std::uintptr_t> itemVtbl{ REL::ID(214924) };
-		FilterFlagHook::func = itemVtbl.write_vfunc(4, FilterFlagHook::thunk);
+		BuildSideHook::func = t.write_call<5>(s.buildCall, BuildSideHook::thunk);
+		FilterHook::func = t.write_call<5>(s.filterCall, FilterHook::thunk);
+		PartialUpdateHook::func = t.write_call<5>(s.partialCall, PartialUpdateHook::thunk);
+		(void)t.write_call<6>(s.sellCall, SellHook::thunk);
+		REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_StandardItemData[0] };
+		FilterFlagHook::func = vtbl.write_vfunc(4, FilterFlagHook::thunk);
 
 		logger::info("barter hooks installed");
 		return true;
@@ -671,7 +913,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::Init(a_skse);
 	spdlog::set_level(spdlog::level::info);
 	spdlog::flush_on(spdlog::level::info);
-	logger::info("Follower Barter 1 loading; game runtime {}", REL::Module::get().version().string());
+	logger::info("Follower Barter 2 loading; game runtime {}", REL::Module::get().version().string());
 	LoadSettings();
 	g_hooksOk = InstallHooks();
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
