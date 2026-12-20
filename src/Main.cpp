@@ -4,6 +4,8 @@
 //
 // In the Barter menu a row of buttons ("You", then each follower by name) sits at the top of the screen.
 // Click a follower and the "your side" list shows that follower's items instead of yours; sell them as usual.
+// With Nether's Follower Framework, a follower's NFF Extra Storage and outfit satchel get their own buttons
+// ("<name>'s storage", "<name>'s satchel") when they hold items.
 // The item goes from the follower straight to the merchant, the gold goes to you. Click "You" to go back.
 //
 // Works on Skyrim SE 1.5.97 and AE 1.6.x (Steam and GOG): each version finds its own hook sites at startup
@@ -31,7 +33,7 @@
 #include "SKSEMenuFramework.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 2, 0, 0, 0 },
+	.Version = REL::Version{ 3, 0, 0, 0 },
 	.Name = "FollowerBarter"sv,
 	.Author = "tonycubed2"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -54,6 +56,7 @@ namespace
 		float barX{ 0.0f };    // sideways offset from the centre, as a share of the screen width
 		int   textSize{ 20 };
 		bool  logSales{ true };
+		bool  nffStorage{ true };  // extra buttons for Nether's Follower Framework storage / satchel
 	};
 	Settings g_set;
 
@@ -75,8 +78,9 @@ namespace
 		g_set.barX = std::clamp(ReadFloat(L"fBarX", 0.0f), -0.5f, 0.5f);
 		g_set.textSize = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"General", L"iTextSize", 20, kIniPath)), 10, 40);
 		g_set.logSales = GetPrivateProfileIntW(L"General", L"bLogSales", 1, kIniPath) != 0;
-		logger::info("settings: enabled={} barY={:.2f} barX={:.2f} textSize={} logSales={}", g_set.enabled, g_set.barY, g_set.barX,
-			g_set.textSize, g_set.logSales);
+		g_set.nffStorage = GetPrivateProfileIntW(L"General", L"bNFFStorage", 1, kIniPath) != 0;
+		logger::info("settings: enabled={} barY={:.2f} barX={:.2f} textSize={} logSales={} nffStorage={}", g_set.enabled, g_set.barY, g_set.barX,
+			g_set.textSize, g_set.logSales, g_set.nffStorage);
 	}
 
 	void WriteIni(const wchar_t* a_key, const std::wstring& a_value)
@@ -88,8 +92,14 @@ namespace
 
 	bool                          g_hooksOk{ false };
 	std::uintptr_t                g_fullBuild{ 0 };    // BarterMenu full list build (found at startup)
-	RE::ActorHandle               g_view;              // empty = "You"
-	std::vector<RE::ActorHandle>  g_followers;         // buttons 1..n
+	// What the sell side shows: a follower, or a follower's Nether's Follower Framework container.
+	struct Source
+	{
+		RE::ObjectRefHandle ref;
+		std::string         label;
+	};
+	RE::ObjectRefHandle           g_view;              // empty = "You"
+	std::vector<Source>           g_followers;         // buttons 1..n
 	std::vector<double>           g_btnW;
 	std::vector<double>           g_btnH;
 	int                           g_hover{ -1 };
@@ -102,23 +112,34 @@ namespace
 		return ui && ui->IsMenuOpen(RE::BarterMenu::MENU_NAME);
 	}
 
-	// The follower whose items the sell side shows right now, or null for "You".
-	RE::NiPointer<RE::Actor> ViewActor()
+	// The follower (or NFF container) whose items the sell side shows right now, or null for "You".
+	RE::NiPointer<RE::TESObjectREFR> ViewActor()
 	{
 		if (!g_hooksOk || !g_set.enabled || !g_view || !BarterOpen()) {
 			return {};
 		}
-		auto actor = g_view.get();
-		if (!actor || actor->IsDeleted()) {
+		auto ref = g_view.get();
+		if (!ref || ref->IsDeleted()) {
 			return {};
 		}
-		return actor;
+		return ref;
 	}
 
-	std::string NameOf(RE::Actor* a_actor)
+	std::string NameOf(RE::TESObjectREFR* a_ref)
 	{
-		const char* n = a_actor ? a_actor->GetDisplayFullName() : nullptr;
+		const char* n = a_ref ? a_ref->GetDisplayFullName() : nullptr;
 		return (n && *n) ? std::string(n) : std::string("Follower");
+	}
+
+	std::string LabelOf(const RE::ObjectRefHandle& a_handle)
+	{
+		for (auto& src : g_followers) {
+			if (src.ref == a_handle) {
+				return src.label;
+			}
+		}
+		auto ref = a_handle.get();
+		return NameOf(ref.get());
 	}
 
 	// ---------------- hooks into the Barter menu ----------------
@@ -219,7 +240,7 @@ namespace
 				from = follower.get();
 				if (g_set.logSales) {
 					logger::info("sold {} x '{}' [{:08X}] from {} [{:08X}]", a_count, a_item ? a_item->GetName() : "?",
-						a_item ? a_item->GetFormID() : 0, NameOf(follower.get()), follower->GetFormID());
+						a_item ? a_item->GetFormID() : 0, LabelOf(g_view), follower->GetFormID());
 				}
 			}
 			std::construct_at(a_out, from->RemoveItem(a_item, a_count, a_reason, a_extra, a_moveTo, a_drop, a_rotate));
@@ -582,7 +603,7 @@ namespace
 		if (a_index == 0) {
 			return !g_view;
 		}
-		return a_index - 1 < static_cast<int>(g_followers.size()) && g_view == g_followers[a_index - 1];
+		return a_index - 1 < static_cast<int>(g_followers.size()) && g_view == g_followers[a_index - 1].ref;
 	}
 
 	void RedrawButtons()
@@ -617,9 +638,9 @@ namespace
 
 	void Choose(int a_index)
 	{
-		RE::ActorHandle wanted;
+		RE::ObjectRefHandle wanted;
 		if (a_index > 0 && a_index - 1 < static_cast<int>(g_followers.size())) {
-			wanted = g_followers[a_index - 1];
+			wanted = g_followers[a_index - 1].ref;
 			if (!wanted.get()) {
 				wanted = {};
 			}
@@ -628,8 +649,7 @@ namespace
 			return;
 		}
 		g_view = wanted;
-		auto follower = g_view.get();
-		logger::info("sell side now shows: {}", follower ? NameOf(follower.get()) : std::string("You"));
+		logger::info("sell side now shows: {}", g_view ? LabelOf(g_view) : std::string("You"));
 		RE::PlaySound("UIMenuFocus");
 		RedrawButtons();
 		if (!g_refreshQueued.exchange(true)) {
@@ -664,6 +684,103 @@ namespace
 	};
 	RE::GPtr<ButtonHandler> g_handler;
 
+	// ---------------- Nether's Follower Framework containers ----------------
+	//
+	// Read from NFF's own scripts and plugin (nwsFollowerFramework.esp and its compiled .pex scripts):
+	//  - Extra Storage: quest nwsFollowerXStorage (local 0x4220F4, script nwsFollowerXStoreScript). Aliases 0-9
+	//    (storageFollower00-09) hold the followers, aliases 10-19 (StorageContainer00-09) are forced to the
+	//    persistent containers nwsFFXStorage_000-009 (CONT nwsFFXSatchel, "Extra Storage"). Follower in alias i
+	//    -> container in alias i+10 (OpenStorage / AddContainer).
+	//  - Outfit satchel: followers with an NFF outfit set are in faction nwsFF_storedFac (local 0x0487D2); the
+	//    rank is their slot in formlist nwsFFSatchelList (local 0x4AF847, 200 persistent containers
+	//    nwsFFSatchel_000-199). NFF moves the Extra Storage items and spare armor there (SwitchInventory,
+	//    MoveToSatchel) and opens it with OpenSatchel.
+	// All are ordinary persistent container references, so the same Barter hooks sell from them.
+
+	constexpr const char* kNFF = "nwsFollowerFramework.esp";
+
+	struct NFF
+	{
+		bool            checked{ false };
+		RE::TESQuest*   xStore{ nullptr };
+		RE::TESFaction* storedFac{ nullptr };
+		RE::BGSListForm* satchels{ nullptr };
+	};
+	NFF g_nff;
+
+	void LoadNFF()
+	{
+		g_nff = {};
+		g_nff.checked = true;
+		auto* dh = RE::TESDataHandler::GetSingleton();
+		if (!dh || !dh->LookupModByName(kNFF)) {
+			logger::info("Nether's Follower Framework not loaded: no follower storage buttons");
+			return;
+		}
+		auto* quest = dh->LookupForm<RE::TESQuest>(0x4220F4, kNFF);
+		if (quest && quest->aliases.size() >= 20) {
+			g_nff.xStore = quest;
+		} else {
+			logger::warn("NFF: Extra Storage quest not found as expected (other NFF version?): no Extra Storage buttons");
+		}
+		auto* fac = dh->LookupForm<RE::TESFaction>(0x0487D2, kNFF);
+		auto* list = dh->LookupForm<RE::BGSListForm>(0x4AF847, kNFF);
+		if (fac && list && !list->forms.empty()) {
+			g_nff.storedFac = fac;
+			g_nff.satchels = list;
+		} else {
+			logger::warn("NFF: outfit satchel faction/list not found as expected (other NFF version?): no satchel buttons");
+		}
+		logger::info("NFF found: Extra Storage {}, outfit satchels {}", g_nff.xStore ? "yes" : "no",
+			g_nff.satchels ? std::to_string(g_nff.satchels->forms.size()) : std::string("no"));
+	}
+
+	bool HasItems(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref) {
+			return false;
+		}
+		for (auto& [obj, count] : a_ref->GetInventoryCounts()) {
+			if (count > 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	void AddNFFContainers(RE::Actor* a_actor, const std::string& a_name, std::vector<Source>& a_out)
+	{
+		if (!g_set.nffStorage) {
+			return;
+		}
+		if (!g_nff.checked) {
+			LoadNFF();
+		}
+		if (auto* q = g_nff.xStore) {
+			for (std::uint32_t i = 0; i < 10; ++i) {
+				auto who = q->GetAliasedRef(i).get();
+				if (who.get() != a_actor) {
+					continue;
+				}
+				auto box = q->GetAliasedRef(i + 10).get();
+				if (box && !box->As<RE::Actor>() && HasItems(box.get())) {
+					a_out.push_back({ box->GetHandle(), a_name + "'s storage" });
+				}
+				break;
+			}
+		}
+		if (g_nff.storedFac && a_actor->IsInFaction(g_nff.storedFac)) {
+			const auto rank = a_actor->GetFactionRank(g_nff.storedFac, false);
+			if (rank >= 0 && static_cast<std::size_t>(rank) < g_nff.satchels->forms.size()) {
+				if (auto* form = g_nff.satchels->forms[rank]; form) {
+					if (auto* box = form->As<RE::TESObjectREFR>(); box && !box->As<RE::Actor>() && HasItems(box)) {
+						a_out.push_back({ box->GetHandle(), a_name + "'s satchel" });
+					}
+				}
+			}
+		}
+	}
+
 	void CollectFollowers()
 	{
 		g_followers.clear();
@@ -672,7 +789,7 @@ namespace
 			return;
 		}
 		const auto target = RE::BarterMenu::GetTargetRefHandle();
-		std::vector<std::pair<std::string, RE::ActorHandle>> found;
+		std::vector<std::pair<std::string, RE::NiPointer<RE::Actor>>> found;
 		for (auto& handle : lists->highActorHandles) {
 			auto actor = handle.get();
 			if (!actor || actor.get() == RE::PlayerCharacter::GetSingleton() || actor->IsDeleted() || actor->IsDisabled() || actor->IsDead()) {
@@ -684,11 +801,12 @@ namespace
 			if (actor->GetHandle().native_handle() == target) {
 				continue;  // the merchant itself
 			}
-			found.emplace_back(NameOf(actor.get()), handle);
+			found.emplace_back(NameOf(actor.get()), actor);
 		}
 		std::ranges::sort(found, [](auto& a, auto& b) { return a.first < b.first; });
-		for (auto& [name, handle] : found) {
-			g_followers.push_back(handle);
+		for (auto& [name, actor] : found) {
+			g_followers.push_back({ actor->GetHandle(), name });
+			AddNFFContainers(actor.get(), name, g_followers);
 		}
 	}
 
@@ -744,9 +862,8 @@ namespace
 		fmt.SetMember("color", static_cast<double>(0xFFFFFF));
 
 		std::vector<std::string> labels{ "You" };
-		for (auto& h : g_followers) {
-			auto a = h.get();
-			labels.push_back(NameOf(a.get()));
+		for (auto& src : g_followers) {
+			labels.push_back(src.label);
 		}
 
 		constexpr double padX = 14.0, padY = 5.0, gap = 8.0;
@@ -872,6 +989,10 @@ namespace
 			WriteIni(L"iTextSize", std::to_wstring(g_set.textSize));
 		}
 		TextDisabled("Position and size changes show the next time you open the Barter menu.");
+		if (Checkbox("Buttons for Nether's Follower Framework storage and satchels", &g_set.nffStorage)) {
+			WriteIni(L"bNFFStorage", g_set.nffStorage ? L"1" : L"0");
+		}
+		TextDisabled("Adds \"<name>'s storage\" (NFF Extra Storage) and \"<name>'s satchel\" (NFF outfit satchel) when they hold items.");
 		if (Checkbox("Write each follower sale to the log", &g_set.logSales)) {
 			WriteIni(L"bLogSales", g_set.logSales ? L"1" : L"0");
 		}
@@ -892,6 +1013,7 @@ namespace
 	{
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kDataLoaded:
+			LoadNFF();
 			if (auto* ui = RE::UI::GetSingleton()) {
 				ui->AddEventSink<RE::MenuOpenCloseEvent>(MenuSink::Get());
 			}
@@ -913,7 +1035,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::Init(a_skse);
 	spdlog::set_level(spdlog::level::info);
 	spdlog::flush_on(spdlog::level::info);
-	logger::info("Follower Barter 2 loading; game runtime {}", REL::Module::get().version().string());
+	logger::info("Follower Barter 3 loading; game runtime {}", REL::Module::get().version().string());
 	LoadSettings();
 	g_hooksOk = InstallHooks();
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

@@ -10,6 +10,8 @@ Nexus Mods: https://www.nexusmods.com/skyrimspecialedition/mods/204029
 3. Click a follower: your side of the list shows their items. Sell as usual; the item goes from the follower to the merchant and the gold goes to you.
 4. Click **You** to go back (closing the menu always does).
 
+With Nether's Follower Framework, a follower's NFF **Extra Storage** and NFF **outfit satchel** get their own buttons ("Lydia's storage", "Lydia's satchel") when they hold items; sell from them the same way. Without NFF, or when they are empty, there are no extra buttons (switch off: F1 menu or `bNFFStorage=0`).
+
 Nothing is moved into your pack, so a crash can't lose items. Prices, Speech, merchant gold and stolen-item rules are the game's own. Followers' worn and held gear is not listed.
 
 Settings: F1 menu (SKSE Menu Framework) page "Follower Barter", or `SKSE/Plugins/FollowerBarter.ini`. Log: `Documents\My Games\Skyrim Special Edition\SKSE\FollowerBarter.log`.

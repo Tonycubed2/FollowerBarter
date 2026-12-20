@@ -1,5 +1,4 @@
-Version 2
-- Now works on Skyrim SE 1.5.97 and on every Skyrim AE 1.6.x version (Steam 1.6.640 to 1.6.1170, GOG 1.6.1179), not only AE 1.6.1170. Use the SKSE and Address Library for your game version.
-- At startup the mod finds the game code it hooks in your own game version and checks it; if anything does not match (other game build, or another mod changed that code), it turns itself off and the log says which part.
-- SE support has not been tried in game yet: SE players, please post your FollowerBarter.log (Documents\My Games\Skyrim Special Edition\SKSE) if the buttons don't show.
-- Not for Skyrim VR.
+Version 3
+- Nether's Follower Framework support: a follower's NFF Extra Storage and NFF outfit satchel now get their own buttons in the Barter menu ("Lydia's storage", "Lydia's satchel") when they hold items. Click one to sell straight from it, with the same rules as a follower: game prices, your Speech, the merchant's gold, quest items and stolen items left out, nothing moved into your pack.
+- No NFF, or an empty storage/satchel: no extra button. Can be switched off in the F1 menu or with bNFFStorage=0 in FollowerBarter.ini.
+- Works on Skyrim SE 1.5.97 and AE 1.6.x as in version 2. Not for Skyrim VR.
