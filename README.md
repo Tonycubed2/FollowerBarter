@@ -10,6 +10,8 @@ Nexus Mods: https://www.nexusmods.com/skyrimspecialedition/mods/204029
 3. Click a follower: your side of the list shows their items. Sell as usual; the item goes from the follower to the merchant and the gold goes to you.
 4. Click **You** to go back (closing the menu always does).
 
+**Controller:** hold **View / Back** and press the D-pad left or right to move to the previous or next button. While it is held the D-pad's left and right only switch the row. The button to hold can be changed in the F1 menu or with `iControllerHold` (`bController=0` switches it off).
+
 With Nether's Follower Framework, a follower's NFF **Extra Storage** and NFF **outfit satchel** get their own buttons ("Lydia's storage", "Lydia's satchel") when they hold items; sell from them the same way. Without NFF, or when they are empty, there are no extra buttons (switch off: F1 menu or `bNFFStorage=0`).
 
 **Auri** (Song of the Green) keeps the items you give her in her own storage chest; that chest gets an "Auri's storage" button the same way.

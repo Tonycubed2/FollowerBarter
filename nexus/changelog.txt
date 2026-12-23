@@ -1,4 +1,5 @@
-Version 4
-- Auri (Song of the Green) support: the items you hand Auri go into her own storage chest, not her inventory, so Follower Barter did not see them. That chest now gets its own "Auri's storage" button in the Barter menu when it holds items. Click it to sell straight from it, same rules as a follower.
-- Uses the same switch as the NFF buttons (F1 menu, or bNFFStorage in FollowerBarter.ini).
+Version 5
+- Controller support: in the Barter menu, hold View / Back and press the D-pad left or right to switch between You, each follower and their storage. While View / Back is held, the D-pad's left and right only switch the row; let go and the D-pad works in the menu as always.
+- The A button is not used for this: pressing A in the Barter menu sells the selected item.
+- The button to hold can be changed in the F1 menu (View / Back, LB, RB, left stick click, Menu / Start) or with iControllerHold in FollowerBarter.ini; bController=0 switches the controller switching off.
 - Works on Skyrim SE 1.5.97 and AE 1.6.x as before. Not for Skyrim VR.

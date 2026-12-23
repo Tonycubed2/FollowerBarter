@@ -8,6 +8,9 @@
 // ("<name>'s storage", "<name>'s satchel") when they hold items. Custom followers with their own storage chest
 // (Auri from Song of the Green) get a "<name>'s storage" button the same way.
 // The item goes from the follower straight to the merchant, the gold goes to you. Click "You" to go back.
+// Controller (5): hold the chosen button (View/Back by default) and press the D-pad left or right to go to the
+// previous or next button of the row. While that button is held the D-pad's left and right are kept from the
+// menu, so they only switch; everything else works as always.
 //
 // Works on Skyrim SE 1.5.97 and AE 1.6.x (Steam and GOG): each version finds its own hook sites at startup
 // (see "finding the hook sites" below). Not for Skyrim VR.
@@ -34,7 +37,7 @@
 #include "SKSEMenuFramework.h"
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 4, 0, 0, 0 },
+	.Version = REL::Version{ 5, 0, 0, 0 },
 	.Name = "FollowerBarter"sv,
 	.Author = "tonycubed2"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Independent,
@@ -58,7 +61,19 @@ namespace
 		int   textSize{ 20 };
 		bool  logSales{ true };
 		bool  nffStorage{ true };  // extra buttons for Nether's Follower Framework storage / satchel
+		bool  pad{ true };         // (5) controller: hold padHold + D-pad left/right switches between the buttons
+		int   padHold{ 0 };        // index in kPadButtons
 	};
+	// Buttons free in the Barter menu (the item menus' controlmap uses A, B, X, Y, the D-pad, both sticks, R3 and the
+	// triggers; LB/RB only in the console). Gamepad button IDs as the game's controlmap.txt gives them.
+	struct PadButton
+	{
+		const char*   name;
+		std::uint32_t id;
+	};
+	constexpr PadButton kPadButtons[] = { { "View / Back", 0x0020 }, { "LB (left bumper)", 0x0100 }, { "RB (right bumper)", 0x0200 },
+		{ "Left stick click (L3)", 0x0040 }, { "Menu / Start", 0x0010 } };
+	constexpr std::uint32_t kPadLeft = 0x0004, kPadRight = 0x0008;
 	Settings g_set;
 
 	float ReadFloat(const wchar_t* a_key, float a_default)
@@ -80,8 +95,11 @@ namespace
 		g_set.textSize = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"General", L"iTextSize", 20, kIniPath)), 10, 40);
 		g_set.logSales = GetPrivateProfileIntW(L"General", L"bLogSales", 1, kIniPath) != 0;
 		g_set.nffStorage = GetPrivateProfileIntW(L"General", L"bNFFStorage", 1, kIniPath) != 0;
-		logger::info("settings: enabled={} barY={:.2f} barX={:.2f} textSize={} logSales={} nffStorage={}", g_set.enabled, g_set.barY, g_set.barX,
-			g_set.textSize, g_set.logSales, g_set.nffStorage);
+		g_set.pad = GetPrivateProfileIntW(L"General", L"bController", 1, kIniPath) != 0;
+		g_set.padHold = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"General", L"iControllerHold", 0, kIniPath)), 0,
+			static_cast<int>(std::size(kPadButtons)) - 1);
+		logger::info("settings: enabled={} barY={:.2f} barX={:.2f} textSize={} logSales={} nffStorage={} controller={} hold={}", g_set.enabled,
+			g_set.barY, g_set.barX, g_set.textSize, g_set.logSales, g_set.nffStorage, g_set.pad, kPadButtons[g_set.padHold].name);
 	}
 
 	void WriteIni(const wchar_t* a_key, const std::wstring& a_value)
@@ -685,6 +703,94 @@ namespace
 	};
 	RE::GPtr<ButtonHandler> g_handler;
 
+	// ---------------- controller (5) ----------------
+	//
+	// MenuControls (the game's listener that turns input into menu actions) gets every input event first. Its
+	// ProcessEvent is wrapped: while the Barter menu is open and the hold button is down, D-pad left/right presses
+	// switch the row instead and are taken out of the event chain for that one call (the chain is put back after).
+
+	bool g_holdDown{ false };
+
+	int CurrentIndex()
+	{
+		for (int i = 0; i <= static_cast<int>(g_followers.size()); ++i) {
+			if (IsActive(i)) {
+				return i;
+			}
+		}
+		return 0;
+	}
+
+	struct MenuControlsHook
+	{
+		using Event = RE::InputEvent* const*;
+		using Source = RE::BSTEventSource<RE::InputEvent*>;
+		static RE::BSEventNotifyControl thunk(RE::MenuControls* a_this, Event a_event, Source* a_source)
+		{
+			if (!a_event || !*a_event || !g_set.pad || !g_set.enabled || !BarterOpen()) {
+				g_holdDown = false;
+				return func(a_this, a_event, a_source);
+			}
+			const auto holdId = kPadButtons[g_set.padHold].id;
+			std::vector<RE::InputEvent*> all, keep;
+			int step = 0;
+			for (auto* e = *a_event; e && all.size() < 64; e = e->next) {
+				all.push_back(e);
+				auto* b = e->AsButtonEvent();
+				if (!b || b->GetDevice() != RE::INPUT_DEVICE::kGamepad) {
+					keep.push_back(e);
+					continue;
+				}
+				const auto id = b->GetIDCode();
+				if (id == holdId) {
+					g_holdDown = b->IsPressed();
+					keep.push_back(e);
+					continue;
+				}
+				if (g_holdDown && (id == kPadLeft || id == kPadRight)) {
+					if (b->IsDown()) {
+						step += id == kPadLeft ? -1 : 1;
+					}
+					continue;  // kept from the menu while the hold button is down
+				}
+				keep.push_back(e);
+			}
+			if (step && !g_followers.empty()) {
+				const int n = static_cast<int>(g_followers.size()) + 1;
+				const int next = ((CurrentIndex() + step) % n + n) % n;
+				logger::info("controller: {} + D-pad {} -> button {}", kPadButtons[g_set.padHold].name, step < 0 ? "left" : "right", next);
+				Choose(next);
+			}
+			if (keep.size() == all.size()) {
+				return func(a_this, a_event, a_source);
+			}
+			if (keep.empty()) {
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			std::vector<RE::InputEvent*> saved(all.size());
+			for (std::size_t i = 0; i < all.size(); ++i) {
+				saved[i] = all[i]->next;
+			}
+			for (std::size_t i = 0; i < keep.size(); ++i) {
+				keep[i]->next = i + 1 < keep.size() ? keep[i + 1] : nullptr;
+			}
+			RE::InputEvent* head = keep.front();
+			const auto      r = func(a_this, &head, a_source);
+			for (std::size_t i = 0; i < all.size(); ++i) {
+				all[i]->next = saved[i];
+			}
+			return r;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	void InstallPadHook()
+	{
+		REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_MenuControls[0] };
+		MenuControlsHook::func = vtbl.write_vfunc(1, MenuControlsHook::thunk);
+		logger::info("controller: hold {} + D-pad left/right switches the row (MenuControls hooked)", kPadButtons[g_set.padHold].name);
+	}
+
 	// ---------------- Nether's Follower Framework containers ----------------
 	//
 	// Read from NFF's own scripts and plugin (nwsFollowerFramework.esp and its compiled .pex scripts):
@@ -1056,6 +1162,18 @@ namespace
 			WriteIni(L"bNFFStorage", g_set.nffStorage ? L"1" : L"0");
 		}
 		TextDisabled("Adds \"<name>'s storage\" (NFF Extra Storage, Auri's storage) and \"<name>'s satchel\" (NFF outfit satchel) when they hold items.");
+		SeparatorText("Controller");
+		if (Checkbox("Switch with the controller: hold a button and press the D-pad left or right", &g_set.pad)) {
+			WriteIni(L"bController", g_set.pad ? L"1" : L"0");
+		}
+		Text("Button to hold:");
+		for (int i = 0; i < static_cast<int>(std::size(kPadButtons)); ++i) {
+			if (RadioButton(kPadButtons[i].name, g_set.padHold == i)) {
+				g_set.padHold = i;
+				WriteIni(L"iControllerHold", std::to_wstring(i));
+			}
+		}
+		TextDisabled("While it is held, the D-pad's left and right only switch between You and your followers; the menu does not see them.");
 		if (Checkbox("Write each follower sale to the log", &g_set.logSales)) {
 			WriteIni(L"bLogSales", g_set.logSales ? L"1" : L"0");
 		}
@@ -1099,9 +1217,12 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::Init(a_skse);
 	spdlog::set_level(spdlog::level::info);
 	spdlog::flush_on(spdlog::level::info);
-	logger::info("Follower Barter 3 loading; game runtime {}", REL::Module::get().version().string());
+	logger::info("Follower Barter 5 loading; game runtime {}", REL::Module::get().version().string());
 	LoadSettings();
 	g_hooksOk = InstallHooks();
+	if (g_hooksOk) {
+		InstallPadHook();
+	}
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
 	return true;
 }
